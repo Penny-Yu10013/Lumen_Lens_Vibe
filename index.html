@@ -91,6 +91,8 @@ hr{border:none;border-top:1px solid var(--line)}
   transition:all .25s}
 .chip.on{color:var(--text);border-color:rgba(255,255,255,.4);background:rgba(255,255,255,.06);
   box-shadow:0 0 14px rgba(150,200,255,.12)}
+#projRow{display:none;gap:6px;margin:-4px 0 12px}
+#projRow .chip{font-size:11px;padding:6px 2px;border-radius:8px}
 #specName{font-size:17px;font-weight:500;letter-spacing:.05em}
 #specEn{font-size:11px;color:var(--dim);letter-spacing:.18em;text-transform:uppercase;margin-top:2px}
 #specMeta{font-size:11px;color:var(--accent);margin-top:8px;letter-spacing:.08em;opacity:.85}
@@ -180,6 +182,7 @@ body.shot #panelBtn,body.shot #hint{display:none!important}
 
 <div id="specimen" class="glass">
   <div id="chips"></div>
+  <div id="projRow"></div>
   <div id="specName"></div>
   <div id="specEn"></div>
   <div id="specMeta"></div>
@@ -997,6 +1000,22 @@ void main(){
     float bx=smoothstep(0.30,0.26,abs(dot(rw,kx)))*smoothstep(0.10,0.07,abs(dot(rw,ky)))*step(0.0,dot(rw,kb));
     col+=bx*vec3(0.75,0.86,1.0)*0.10*grooveAO;                                 /* 長條柔光箱倒影 */
     col+=pow(1.0-ndi,5.0)*vec3(0.02,0.09,0.05);
+    /* [炭筆毛邊] 碳質從外緣往內啃：沿放射向拉長的參差齒＋顆粒邊，臂的末端啃得更深 */
+    vec2 cR=vec2(cos(thG),sin(thG)); float hz=clamp(vPos.z/uDomeH,0.0,1.0);
+    float gn=vnoise(vPos.xy*58.0+vPos.z*31.0)*0.6+vnoise(vPos.xy*131.0+vPos.z*77.0)*0.4;
+    float teeth=vnoise(cR*5.0+3.0)*0.40+vnoise(cR*17.0)*0.35+vnoise(cR*46.0)*0.25;
+    float armE=exp(-pow(aG/0.13,2.0));
+    float reach=0.08+0.42*pow(teeth,1.6)+0.15*armE*(0.4+vnoise(cR*30.0+8.0));
+    float bite=1.0-smoothstep(-0.05,0.10,hz-reach+(gn-0.5)*0.30);
+    /* 臂緣掉粉：一粒一粒的碳點，不是平滑的管子 */
+    float nearA=exp(-pow((abs(sG)-wG*0.62)/(wG*0.55+0.010),2.0))*smoothstep(0.12,0.30,rG);
+    float patchy=smoothstep(0.30,0.62,vnoise(vec2(rG*9.0,floor(thG*0.955+0.5)*3.7+sign(sG))));   /* 有的段掉粉多、有的段乾淨 */
+    float crumb=nearA*patchy*smoothstep(0.50,0.60,gn+0.10*nearA)*0.9;
+    float dust=smoothstep(0.80,0.90,gn)*smoothstep(0.55,0.10,hz)*0.8;
+    float coal=clamp(max(max(bite,crumb),dust),0.0,1.0);
+    float cd=max(dot(normalize(nl0+0.9*vec3(gn-0.5,vnoise(vPos.xy*83.0)-0.5,0.0)),keyL),0.0);
+    vec3 coalC=vec3(0.0012,0.0018,0.0016)+vec3(0.011,0.013,0.0125)*cd*cd*gn*(0.3+0.7*bite);
+    col=mix(col,coalC,coal*0.96);
   }
 #endif
   col=col/(1.0+col);
@@ -1145,7 +1164,7 @@ function applyDomeH(h){
 const domeMats={};
 SLICES.forEach(s=>{
   if(!s.dome)return;
-  const defs={DOME:1};defs[s.define]=1;if(+HASH.proj&&s.id==='trapiche')defs.PROJ_STONE=1;
+  const defs={DOME:1};defs[s.define]=1;
   domeMats[s.id]=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,
     uniforms:Object.assign({},sliceMats[s.id].uniforms,{
       uIor:{value:1.57},uDisp:{value:1},uDispStr:{value:0.035},uDomeH:{value:0.72},
@@ -1163,11 +1182,11 @@ scene.add(sliceGroup);
 applyDomeH(0.72); /* 預設比 v1 的 0.60 更圓厚（用戶回饋）*/
 
 /* ================================================================
-   [SEC:PROJ] 投影布幕（試做，hash proj=1|2|3；達碧茲專用）
+   [SEC:PROJ] 投影布幕（達碧茲專用；state.proj 0光桌 1絨布 2布幕 3光柱，hash proj=）
    光沿 c 軸穿石 → 六束徑向位錯各散射出一條「垂直於自己」的光帶 → 六條帶圍成大衛之星。
    石頭維持在原點（蛋面 shader 假設無平移），動的是相機與布幕。
    ================================================================ */
-const PROJ=HASH.slice==='trapiche'?(+HASH.proj||0):0;
+let PROJ=0;                              /* 每幀由 projFrame 依 state.proj 與選片決定 */
 const STAR_GLSL=`
 uniform float uSpin,uAmt,uTime; uniform vec2 uTiltV;
 float hash(vec2 q){return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453);}
@@ -1203,12 +1222,15 @@ vec3 starLight(vec2 w,float s){
   return col*uAmt/(0.55+0.45*s*0.6);
 }`;
 const projU={uSpin:{value:0},uAmt:{value:1},uTime:{value:0},uTiltV:{value:new THREE.Vector2()},uS:{value:2}};
-let projMesh=null,projRig=null;const projLayers=[];
-if(PROJ){
-  const D=PROJ===1?1.9:PROJ===2?3.6:2.5;
-  projU.uS.value=D;
-  projMesh=new THREE.Mesh(new THREE.PlaneGeometry(26,26),new THREE.ShaderMaterial({uniforms:projU,
-    defines:{PV:PROJ},vertexShader:VERT,fragmentShader:'precision highp float;varying vec3 vWorldPos;uniform float uS;'+STAR_GLSL+`
+const projScr=[null],projLayers=[];let projRig=null,projMat=null;
+const projDist=[0,1.9,3.6,2.5];
+{
+  projMat=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,
+    uniforms:Object.assign({},domeMats.trapiche.uniforms),defines:{DOME:1,SLICE_TRAPICHE:1,PROJ_STONE:1}});
+  for(let pv=1;pv<=3;pv++){
+  const D=projDist[pv];
+  const projMesh=new THREE.Mesh(new THREE.PlaneGeometry(26,26),new THREE.ShaderMaterial({uniforms:Object.assign({},projU,{uS:{value:D}}),
+    defines:{PV:pv},vertexShader:VERT,fragmentShader:'precision highp float;varying vec3 vWorldPos;uniform float uS;'+STAR_GLSL+`
 void main(){
   vec2 w=vWorldPos.xy; vec3 L; vec3 alb; float amb;
 #if PV==2
@@ -1236,47 +1258,70 @@ void main(){
   col+=(hash(gl_FragCoord.xy)-0.5)*0.008;
   gl_FragColor=vec4(col,1.0);
 }`}));
-  projMesh.position.z=-D;projMesh.renderOrder=0;scene.add(projMesh);
-  table.visible=false;glow.visible=false;renderer.setClearColor(0x080809);
-  /* 夾具：黑金屬圈＋一支臂。固定石頭、擋掉石頭外圈的漏光 */
-  const metal=new THREE.ShaderMaterial({uniforms:{uG:{value:0.5}},vertexShader:`varying vec3 vN,vW;
-void main(){vN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.0);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
-    fragmentShader:`precision highp float;varying vec3 vN,vW;uniform float uG;
-void main(){vec3 n=normalize(vN),v=normalize(cameraPosition-vW),r=reflect(-v,n);
-  float strip=smoothstep(0.80,0.93,dot(r,normalize(vec3(-0.45,-0.35,0.82))))*0.55+smoothstep(0.90,0.98,dot(r,normalize(vec3(0.7,-0.5,0.5))))*0.16;
-  float f=pow(1.0-max(dot(n,v),0.0),4.0);
-  vec3 c=vec3(0.006)+strip*vec3(0.85,0.92,1.0)+f*0.05+max(-r.z,0.0)*uG*vec3(0.004,0.10,0.025);
-  c=pow(c/(1.0+c),vec3(0.4545));gl_FragColor=vec4(c,1.0);}`});
-  projRig=new THREE.Group();
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(1.03,0.075,20,120),metal);ring.scale.z=1.35;projRig.add(ring);
-  const arm=new THREE.Mesh(new THREE.CylinderGeometry(0.055,0.075,5,20),metal);arm.rotation.z=-Math.PI/2;arm.position.set(3.55,0,-0.02);projRig.add(arm);
-  const cap=new THREE.Mesh(new THREE.CylinderGeometry(0.11,0.11,0.30,24),metal);cap.rotation.z=-Math.PI/2;cap.position.set(1.22,0,-0.02);projRig.add(cap);
-  projRig.traverse(o=>{o.renderOrder=2;});scene.add(projRig);
-  if(PROJ===3){            /* 薄霧：一層層疊出看得見的光柱 */
-    const N=56;
+  projMesh.position.z=-D;projMesh.renderOrder=0;projMesh.visible=false;scene.add(projMesh);projScr.push(projMesh);
+  }
+  /* 石頭外殼＝碳質圍岩：一圈粗糙炭塊，上緣參差，不是金屬圈 */
+  const shellMat=new THREE.ShaderMaterial({side:THREE.DoubleSide,vertexShader:`varying vec3 vP,vW;varying vec2 vUv;
+float h(vec2 q){return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453);}
+float n(vec2 q){vec2 i=floor(q),f=fract(q);f=f*f*(3.0-2.0*f);return mix(mix(h(i),h(i+vec2(1.,0.)),f.x),mix(h(i+vec2(0.,1.)),h(i+vec2(1.,1.)),f.x),f.y);}
+void main(){vUv=uv;vec3 p=position;float a=atan(p.y,p.x);vec2 c=vec2(cos(a),sin(a));
+  float b=n(c*3.2+7.0)*0.55+n(c*9.0+p.z*7.0)*0.30+n(c*24.0+p.z*22.0)*0.22;
+  p.xy*=0.985+0.085*b; p.z+=(n(c*6.0+2.0)-0.5)*0.05;
+  vP=p;vec4 w=modelMatrix*vec4(p,1.0);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
+    fragmentShader:`precision highp float;varying vec3 vP,vW;varying vec2 vUv;
+float h(vec2 q){return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453);}
+float n(vec2 q){vec2 i=floor(q),f=fract(q);f=f*f*(3.0-2.0*f);return mix(mix(h(i),h(i+vec2(1.,0.)),f.x),mix(h(i+vec2(0.,1.)),h(i+vec2(1.,1.)),f.x),f.y);}
+void main(){float a=atan(vP.y,vP.x);vec2 c=vec2(cos(a),sin(a));
+  float top=0.80+0.16*n(c*14.0)+0.16*(n(c*60.0+vP.z*50.0)-0.5);
+  if(vUv.y>top||vUv.y<0.03+0.10*n(c*20.0+9.0))discard;
+  vec3 g=normalize(cross(dFdx(vW),dFdy(vW)));vec3 v=normalize(cameraPosition-vW);if(dot(g,v)<0.0)g=-g;
+  vec2 q=vec2(a*22.0,vP.z*30.0);float gr=n(q)*0.5+n(q*2.7)*0.3+n(q*7.0)*0.2;
+  g=normalize(g+0.9*vec3(n(q*2.0)-0.5,n(q*2.0+5.0)-0.5,n(q*2.0+9.0)-0.5));
+  float d=max(dot(g,normalize(vec3(-0.45,-0.35,0.82))),0.0);
+  vec3 col=vec3(0.0022,0.0026,0.0025)+vec3(0.021,0.023,0.023)*d*gr*1.5;
+  col+=step(0.965,h(floor(q*6.0)))*d*vec3(0.06,0.07,0.065);          /* 碳粒偶爾反一下光 */
+  col+=max(-g.z,0.0)*vec3(0.001,0.020,0.007);
+  gl_FragColor=vec4(pow(col/(1.0+col),vec3(0.4545)),1.0);}`,extensions:{derivatives:true}});
+  const shellGeo=new THREE.CylinderGeometry(1.035,0.985,0.17,220,10,true);shellGeo.rotateX(Math.PI/2);
+  projRig=new THREE.Mesh(shellGeo,shellMat);projRig.position.z=-0.035;projRig.renderOrder=2;projRig.visible=false;
+  sliceGroup.add(projRig);
+  {            /* 薄霧：一層層疊出看得見的光柱 */
+    const D=projDist[3],N=IS_TOUCH?42:56;  /* 手機減層數、亮度補回；28 層會看到橫紋 */
     for(let i=1;i<N;i++){
       const z=D*i/N,u={uSpin:projU.uSpin,uAmt:projU.uAmt,uTime:projU.uTime,uTiltV:projU.uTiltV,uS:{value:z}};
-      const m=new THREE.Mesh(new THREE.PlaneGeometry(4.4,4.4),new THREE.ShaderMaterial({uniforms:u,vertexShader:VERT,
+      const m=new THREE.Mesh(new THREE.PlaneGeometry(3.6,3.6),new THREE.ShaderMaterial({uniforms:u,vertexShader:VERT,
         transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
         fragmentShader:'precision highp float;varying vec3 vWorldPos;uniform float uS;'+STAR_GLSL+`
 void main(){ vec3 L=starLight(vWorldPos.xy,uS);
   float fog=0.55+0.9*vnoise(vWorldPos.xy*1.6+vec2(uS*1.3,uTime*0.05));
-  float e=1.0-smoothstep(1.5,2.1,length(vWorldPos.xy));
-  gl_FragColor=vec4(L*fog*e*smoothstep(0.0,0.35,uS)*0.017,1.0);}`}));
-      m.position.z=-z;m.renderOrder=3;scene.add(m);projLayers.push(m);
+  float e=1.0-smoothstep(1.2,1.75,length(vWorldPos.xy));
+  gl_FragColor=vec4(L*fog*e*smoothstep(0.0,0.35,uS)*0.017*${(56/N).toFixed(2)},1.0);}`}));
+      m.position.z=-z;m.renderOrder=3;m.visible=false;scene.add(m);projLayers.push(m);
     }
   }
 }
 const _pT=new THREE.Vector3();
+let _pOn=-1;
 function projFrame(now){
-  if(!PROJ)return;
+  const on=(state.sliceId==='trapiche'&&dome.visible)?state.proj:0;
+  if(on!==_pOn){_pOn=PROJ=on;
+    for(let i=1;i<=3;i++)projScr[i].visible=on===i;
+    projLayers.forEach(m=>{m.visible=on===3;});
+    projRig.visible=on>0;table.visible=glow.visible=!on;
+    renderer.setClearColor(on?0x080809:0x050508);
+    if(!on){camera.up.set(0,1,0);camera.clearViewOffset();camera.lookAt(0,0,0);}
+  }
+  if(dome.visible)dome.material=on?projMat:domeMats[state.sliceId];
+  if(!on)return;
   const k=1/state.zoom,asp=camera.aspect;
   if(PROJ===1){camera.up.set(0,0,1);camera.position.set(0,-4.7,3.9);_pT.set(0,0,-0.95);}
   else if(PROJ===2){camera.up.set(0,1,0);camera.position.set(0,5.4,6.6);_pT.set(0,0.35,-1.5);}
   else{camera.up.set(0,0,1);camera.position.set(0,-6.4,1.75);_pT.set(0,0,-1.05);}
-  const f=Math.max(1,0.72/asp)*k;
+  const f=Math.max(1,(SHOT?0.72:0.66)/asp)*k;
   camera.position.sub(_pT).multiplyScalar(f).add(_pT);camera.lookAt(_pT);
-  projRig.quaternion.setFromAxisAngle(AXIS_X,state.tilt);
+  /* 手機直向：標本卡蓋住下半，畫面往上推半張卡 */
+  const lift=(!SHOT&&asp<0.8)?$('specimen').offsetHeight*0.37:0;
+  if(lift)camera.setViewOffset(_vw,_vh,0,lift,_vw,_vh);else camera.clearViewOffset();
   projU.uSpin.value=state.spin;projU.uTime.value=now*0.001;
   projU.uTiltV.value.set(0,-Math.sin(state.tilt));
   projU.uAmt.value=state.backlight*[0,0.62,1.05,0.85][PROJ];
@@ -1290,6 +1335,10 @@ function projFrame(now){
 function precompile(){
   SLICES.forEach(s=>{slice.material=sliceMats[s.id];renderer.compile(scene,camera);});
   slice.material=sliceMats[state.sliceId];
+  /* 投影三場景一起預編譯，按鈕切換不卡 */
+  dome.visible=true;dome.material=projMat;projRig.visible=true;projLayers.forEach(m=>{m.visible=true;});
+  projScr.forEach(m=>{if(m)m.visible=true;});renderer.compile(scene,camera);
+  projRig.visible=false;projLayers.forEach(m=>{m.visible=false;});projScr.forEach(m=>{if(m)m.visible=false;});
   for(const id in domeMats){dome.visible=true;dome.material=domeMats[id];renderer.compile(scene,camera);}
   applyDome();
 }
@@ -1311,6 +1360,7 @@ const state={
   flash:localStorage.getItem('lumenlens.flash')==='1',
   /* 亞歷變色光源【人類決：兩鍵瞬切不做滑桿】false=日光 true=燭光 */
   warm:false,
+  proj:0,                  /* 達碧茲投影：0光桌 1絨布 2布幕 3光柱 */
   /* 蛋面：桌面預設開、觸控預設關（弱 GPU 保護），localStorage/hash 可覆寫 */
   dome:(localStorage.getItem('lumenlens.dome')??(IS_TOUCH?'0':'1'))==='1',
 };
@@ -1327,6 +1377,7 @@ if(HASH.front!==undefined)state.frontLight=Math.max(0,Math.min(1.5,parseFloat(HA
 if(HASH.keyfix!==undefined)state.keyFollow=!(HASH.keyfix==='1'||HASH.keyfix===true);
 if(HASH.flash!==undefined)state.flash=(HASH.flash==='1'||HASH.flash===true);
 if(HASH.warm!==undefined)state.warm=(HASH.warm==='1'||HASH.warm===true);
+if(HASH.proj!==undefined){state.proj=Math.max(0,Math.min(3,Math.floor(+HASH.proj)||0));if(state.proj)state.dome=true;}
 if(HASH.dome!==undefined)state.dome=(HASH.dome==='1'||HASH.dome===true);
 
 /* ================================================================
@@ -1452,6 +1503,17 @@ function applyDome(){
   /* 日光/燭光兩鍵：限亞歷（平面/蛋面都吃變色，只看 sliceId）*/
   $('lightSrcRow').style.display=state.sliceId==='alex'?'flex':'none';
   $('domeChk').checked=state.dome;
+  buildProjRow();
+}
+/* 達碧茲觀察方式四鍵；選投影時自動開蛋面（投影要靠蛋面聚光）*/
+function buildProjRow(){
+  const box=$('projRow'),ok=state.sliceId==='trapiche';
+  box.style.display=ok?'flex':'none';box.innerHTML='';if(!ok)return;
+  [['光桌','Table'],['絨布','Velvet'],['布幕','Curtain'],['光柱','Beam']].forEach((n,i)=>{
+    const b=document.createElement('button');
+    b.className='chip'+((state.dome?state.proj:0)===i?' on':'');b.textContent=tx(n[0],n[1]);
+    b.onclick=()=>{state.proj=i;if(i&&!state.dome){state.dome=true;}applyDome();};
+    box.appendChild(b);});
 }
 $('domeChk').onchange=()=>{state.dome=$('domeChk').checked;
   localStorage.setItem('lumenlens.dome',state.dome?'1':'0');applyDome();};
@@ -1487,7 +1549,7 @@ $('srcWarmBtn').onclick=()=>{state.warm=true;applyLightSrc();};
 $('resetBtn').onclick=resetView;
 $('langBtn').onclick=()=>{
   UI_LANG=UI_LANG==='zh'?'en':'zh';localStorage.setItem('lumenlens.lang',UI_LANG);
-  applyStaticLang();renderSpecimen();buildSliders();};
+  applyStaticLang();renderSpecimen();buildSliders();buildProjRow();};
 $('panelBtn').onclick=()=>$('panel').classList.toggle('open');
 
 /* ================================================================
@@ -1611,7 +1673,7 @@ function animate(now){
   sliceGroup.quaternion.copy(_q1).multiply(_q2);
   /* 相機（固定方向，zoom = dolly）*/
   camera.position.copy(CAM_BASE).multiplyScalar(_fitK/state.zoom);
-  camera.lookAt(0,0,0);
+  camera.up.set(0,1,0);camera.lookAt(0,0,0);
   /* uniforms */
   const mat=slice.material; /* dome 材質與 slice 共用 uniform 物件，更新一份即同步 */
   _m4.makeRotationFromQuaternion(_q1.copy(sliceGroup.quaternion).invert());

@@ -20,6 +20,8 @@
 
 ## 蛋面截圖驗證
 
+> 2026-12-26 起雲端直接用總表 1.1 的 Playwright 作法，蛋面截得出來；下面是本機舊作法。
+
 - **蛋面類 shader 的截圖驗證**：headless Chrome 會逾時（SwiftShader 扛不住），改走「隱藏分頁 pixelRatio 0.5 同步 render → canvas.toDataURL → fetch POST 到本機一次性 HttpListener（scratchpad `recv.ps1`，port 8766）→ Read jpg」
 - 一般驗證流程（launch.json / `#debug` `window.__ll` probe / hash 參數）見總表 `CLAUDE.md` 第 1 節。
 

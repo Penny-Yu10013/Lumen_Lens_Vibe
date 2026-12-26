@@ -8,7 +8,7 @@
 
 ## 0. 一句話
 
-黑底寶石光學現象觀察台：切片放光桌上透光看，拖曳旋轉/傾斜，彩虹瑪瑙傾到對的角度才出彩虹。單一 `index.html`，Three.js r128 CDN，全程序化零外部資產。
+黑底寶石光學現象觀察台：切片放光桌上透光看，拖曳旋轉/傾斜，彩虹瑪瑙傾到對的角度才出彩虹；達碧茲與星光藍寶另有暗室場景（投影、連體星）。單一 `index.html`，Three.js r128 CDN，全程序化零外部資產。
 
 ### 0.1 為什麼是 shader 模擬，不是「騙眼睛」（2026-07-17，【人類決】）
 
@@ -40,11 +40,18 @@
 - 用戶電腦弱：**本機 session 不截圖、不跑 headless**，視覺工作一律在雲端做。
 - 三張圖存 session 暫存區直接傳給用戶，不進本公開 repo。
 
+**這套流程實際有效的作法**（2026-12-26 達碧茲、星光各一輪就過）：
+- 截圖：Playwright 開 `index.html#debug&shot&maxframes=4&slice=…`，cdnjs 攔截改餵本機 `three@0.128.0`（`npm pack`），`__ll.frame()` 後 `canvas.toDataURL()` 取圖；一張約 2–3 秒。蛋面在雲端也截得出來，不必走舊的隱藏分頁作法。
+- **會動的東西要整圈看**：自旋 8 個角度 × 至少 2 種傾斜排成一張。只看正面會漏（連體星星心埋進接縫、光柱跟落點脫開，都是用戶轉出來的）。
+- 用戶貼截圖回報時，先用**她畫面上的滑桿數值**重現再修。
+- 每次改完，其他標本跟改前逐像素比對。標本代號以 `SLICES` 的 id 為準：`trapiche`／`star`／`alex`／`liddicoatite`／`iris`；**打錯會默默退回達碧茲＝白測**（踩過）。
+- 讓石頭變真的三件事：暗背景、深淺不均（扇區／雲霧／細絲）、小而利的反光。綠、藍別調亮，tonemap 會洗成牙膏色。
+
 ## 2. 架構決策（別推翻）
 
 - **拖曳轉切片，不是 OrbitControls**【人類決】：相機固定微俯視（`CAM_BASE=(0,-0.75,3.25)`），水平拖=自旋、垂直拖=傾斜（clamp ±40°）、pinch/滾輪=縮放（0.6–1.8）。目標值+lerp 慣性（鬆手彩虹滑一小段，是 Iris 體感的一部分）。
 - **全部光都是 shader uniform，場景零 THREE.Light**：背光=`uBacklight` 同時餵光桌/切片/光暈三材質。
-- **切片外形不建 mesh**：單一 2.2×2.2 quad，fragment 內 `shapeSD()` SDF 裁形＋磨邊亮線。draw call 恆定 3（光桌/切片/光暈）。
+- **切片外形不建 mesh**：單一 2.2×2.2 quad，fragment 內 `shapeSD()` SDF 裁形＋磨邊亮線。光桌模式 draw call 恆定 3（光桌/切片/光暈）；暗室場景例外（蛋面＋背景，光柱另疊 41–56 層霧）。
 - **一份 GLSL 模板 + defines 編三份材質**（`SLICE_TRAPICHE`/`SLICE_LIDDI`/`SLICE_IRIS`），啟動 `precompile()` 全編譯，切換零卡頓。不用 uniform 動態分支。
 - **視角相關性**：JS 每幀把切片 quaternion 逆轉成 `uInvRot`（mat3），fragment 把 viewDir 轉進切片局部空間。物理項用真 viewDir，藝術調校用純量 `uTilt`。
 - **嵌入式視口坑（踩過）**：Browser pane / in-app WebView 載入瞬間 `innerWidth=0` 且之後不發 resize → `animate()` 每幀比對視口尺寸，變了呼叫 `onResize()`（`onResize` 對 0 尺寸直接 return）。
@@ -72,6 +79,8 @@
 | fps 哨兵/debug HUD | `[SEC:FPS]`（<45fps 連續 3 秒：先關玻璃、再降 pixelRatio 1.5） |
 | 光暈染 UI 的顏色 | `[SEC:GLOWCOLOR]`（Iris 傾斜時 JS 端 `spectralJS` 跟 shader 同步光譜色） |
 | P1/P2 擴充 | `[SEC:MODES]`（P1 星石=註冊新模式；P2=獨立 `octahedron.html`） |
+| 暗室場景（投影／連體星／背景／鏡頭） | `[SEC:PROJ]`（`projFrame` 每幀切換；`state.proj` 達碧茲、`state.starView` 星光；標本卡按鈕＝`buildProjRow`；hash 都用 `proj=`） |
+| 暗室版石頭上色 | `[SEC:GLSL]` 內 `PROJ_STONE`（達碧茲）／`STAR_PRO`（星光）；加 `LIGHTBOX`＝光桌亮度版 |
 | 蛋面通用（DOME/色散/前光/法線雙軌制…） | → `docs/handoff/dome-shared.md` |
 | 標本專屬 shader/滑桿 | → `docs/handoff/{trapiche,star,alex,liddi,iris}.md` |
 | 主迴圈/姿態/uniform 更新 | `[SEC:LOOP]` |
@@ -82,17 +91,17 @@
 - M0–M5 完成並截圖驗證（2026-07-16）：場景/互動/三切片 shader/Iris 繞射彩虹（tilt −25° 光譜弧帶成立，符合「掃過」機制；相機基礎俯角 ≈12.6°，正傾 ~+13° 附近是彩虹死區、負傾出彩快——物理性質，不是 bug）
 - M6 UI/i18n 實作完成（`#lang=en` 驗證 hash 可用）
 - M7 直向自動退鏡頭（`_fitK`）已加；fps 哨兵/no-glass 降級已實作（`#debug` 下不自動降級）
-- M8：README/LICENSE/.gitignore 已建；OG 文案是【人類決】佔位；**尚未建 git repo/未推 Pages**（用戶 GitHub Desktop 操作）
+- M8：README/LICENSE/.gitignore 已建；OG 文案是【人類決】佔位；已上 GitHub Pages：https://penny-yu10013.github.io/Lumen_Lens_Vibe/ （推 main 即自動部署）
 - **錨點照第一輪調參已做**（2026-07-16，用戶已丟 21 張參考圖進 `參考圖\` 含【參照】筆記）：各標本錨點清單在對應 handoff 檔。**第二輪等用戶看成品後截圖標註再收斂**
 - 星石×4、GIA×4 參考圖已在 `參考圖\`（P1/P2 開工直接用）
 - 各標本（細節見 `docs/handoff/` 同名檔）：
-  - 達碧茲 trapiche：**v7.1 已上線**（光桌石頭同步升級）（投影絨布／布幕／光柱＋暗室石頭，用戶：「這就是我要的」）；光柱真機 fps 未驗
-  - 星光藍寶 star：**v6 在分支 `star-v6` 待驗收**（深寶藍重做＋單／雙／三連星＋投影）；線上仍是 v5
-  - 亞歷 alex：v5.2 已推；無待辦，待批改
+  - 達碧茲 trapiche：**v7.1 已上線、用戶驗收通過**（光桌／絨布／布幕／光柱四景，炭筆毛邊）；光柱真機 fps 未驗
+  - 星光藍寶 star：**v6 已上線、用戶驗收通過**（光桌／單星／雙星／三星／投影五景，深寶藍重做，石頭本體連體）；真機 fps 未驗
+  - 亞歷 alex：v5.2 已推；**石頭質感還是舊的**，跟達碧茲、星光擺一起落差大，可比照升級（頭燈根除是用戶決定，別加鏡面點）
   - 蛋面通用 dome-shared：v5.1 已推；真機基準在檔內
-  - 李迪 liddi：P0 薄切片已推；下一步厚牆（排瑪瑙後）
-  - 瑪瑙 iris：**v5 已由用戶併入 main（2026-12-26）**＝背光衰減、清乳紋帶、彩虹沿帶；待用戶看線上版
-- M9b 瑪瑙厚牆 v4 已做；M9c 後處理/M9d 萬花筒未做（萬花筒緩議）。
+  - 李迪 liddicoatite：P0 薄切片已推，質感是舊的；下一步厚牆＋質感升級
+  - 瑪瑙 iris：**v5 已上線**（用戶 2026-12-26 自己併入：背光衰減、清乳紋帶、彩虹沿帶）；還沒跟錨點照正式對過，待用戶看線上版
+- M9b 瑪瑙厚牆已做（現為 v5）；M9c 後處理/M9d 萬花筒未做（萬花筒緩議）。
 - 【人類決】Logo：用戶滿意現有 placeholder 方向，**將自繪正式視覺**，現在不動
 - 【懸置】Logo 正式視覺（CSS placeholder 在跑）；OG 文案（README/index.html 有插槽註解）
 
@@ -100,7 +109,7 @@
 
 - 程式小白，但寶石礦物學/金工/Rhino 底子，3D 幾何講得通；寶石學術語當同行講。
 - Vibe 工作法：Code 全包並自動驗證；給選項 A/B/C 不要開放式問題；繁中、結論先講。
-- 推送用 GitHub Desktop GUI（不走 git CLI）；部署 GitHub Pages 純靜態。
+- 用戶自己推送用 GitHub Desktop GUI（不走 git CLI）；雲端 session 由 AI 開分支推，**用戶說「上線」才併 main**；部署 GitHub Pages 純靜態。
 - 視覺類決策（鏡頭/構圖）永遠先問；用戶的參考圖是正式答案。
 
 ## 7. 開工流程與順序
@@ -109,4 +118,4 @@
 
 1. 先讀本檔 → 2. 再讀當前標本的 `docs/handoff/xxx.md` → 3. 蛋面工作另讀 `dome-shared.md` → 4. 光學標本開工前讀完稿標準。**完稿標準已立**：`完稿標準_光學標本.md`（gitignore 僅本機）＝後續光學標本案例（李迪蛋面/M9b 瑪瑙/P1 星光）的施工與驗收規範，開工先讀。
 
-陣容定位：達碧茲（生長結構）/星光（asterism）/李迪（色帶）/瑪瑙（繞射）/亞歷（chatoyancy+變色）＝五現象零重複。開發順序：達碧茲→星石→亞歷→李迪→瑪瑙（次序前三完成，剩李迪/瑪瑙切片組）。後續：瑪瑙 M9b 厚牆（v4 已做，待第四輪批改）→ 李迪厚牆 → P2 八面體（獨立 `octahedron.html`）。
+陣容定位：達碧茲（生長結構）/星光（asterism）/李迪（色帶）/瑪瑙（繞射）/亞歷（chatoyancy+變色）＝五現象零重複。開發順序：達碧茲→星石→亞歷→李迪→瑪瑙。達碧茲、星光已完成新質感；**下一批＝亞歷、李迪、瑪瑙的質感升級**（順序問用戶）→ P2 八面體（獨立 `octahedron.html`）。

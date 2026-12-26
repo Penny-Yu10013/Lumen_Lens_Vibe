@@ -544,7 +544,12 @@ vec3 sliceLinear(vec2 p,vec3 vL,float pathLen,out float inside){
   profile=0.92+0.08*exp(-dot(p,p)*0.5);          /* 平面版共用暗角對 iris 太重（v2 批改 7）*/
   vec2 q=p*IRIS_ANISO;
   vec2 gdir; float crackS,kS,bnS,sPosS,wbS;
-  float zb=irisBand(q,gdir,crackS,kS,bnS,sPosS,wbS);
+  /* [試改] 紋帶座標先整體翹曲（外形不動）＝瑪瑙的城牆紋，不再是同心七邊形 */
+  vec2 wq=vec2(vnoise(q*1.7+vec2(3.7,9.1)),vnoise(q*1.7+vec2(8.4,1.6)))-0.5;
+  wq=wq*0.34+(vec2(vnoise(q*4.6+vec2(2.2,6.6)),vnoise(q*4.6+vec2(7.3,4.1)))-0.5)*0.10;
+  float lq0=length(q);
+  wq*=smoothstep(0.0,0.35,lq0)*(1.0-0.75*smoothstep(0.62,0.92,lq0));
+  float zb=irisBand(q+wq,gdir,crackS,kS,bnS,sPosS,wbS);
   /* 有機年輪（v4 批改 3）：低頻翹曲，外圈大內圈小＝紋帶局部凸起、厚度沿圈不均；只動座標不動法向 */
   float wrp=((vnoise(q*2.3+vec2(5.1,2.7))-0.5)*0.10+(vnoise(q*5.7+vec2(1.3,8.2))-0.5)*0.035)*(0.25+zb);
   zb+=wrp;
@@ -556,7 +561,7 @@ vec3 sliceLinear(vec2 p,vec3 vL,float pathLen,out float inside){
   float tIn=sIn/sqrt(max(1.0-sIn*sIn,0.05));
   vec2 q2=(p-(vL.xy/max(sOut,1e-4))*tIn*IRIS_PAR*uThickness)*IRIS_ANISO;
   vec2 gd2; float c2_,k2_,b2_,s2_,w2_;
-  float zb2=irisBand(q2,gd2,c2_,k2_,b2_,s2_,w2_)+wrp;
+  float zb2=irisBand(q2+wq,gd2,c2_,k2_,b2_,s2_,w2_)+wrp;
   float zm=0.5*(zb+zb2);                         /* 粗尺度（骨架/出彩環）用兩點平均＝傾斜時邊緣軟化位移 */
   /* 粗帶骨架（v4 批改 4）＋細節奏退居質地（v3 的 −22% 等寬節奏＝塑膠板感，降到 −7%）*/
   vec3 mc=0.5*(irisMacro(zb)+irisMacro(zb2));
@@ -568,16 +573,23 @@ vec3 sliceLinear(vec2 p,vec3 vL,float pathLen,out float inside){
   float pit=1.0-smoothstep(0.018,0.038,length(qe)+0.006*sin(atan(qe.y,qe.x)*3.0)); /* 中心深色包裹體 */
   /* 體色：真透光，黃綠靠選擇性吸收（吸藍＞吸紅≫吸綠）；橄欖環/過渡帶更橄欖、外環灰藍（吸紅、少吸藍）*/
   vec3 sigCore=vec3(0.06,0.14,2.0);            /* 核暖黃：藍要壓到 T≈0.25，tonemap 才留得住暖色（probe 校準）*/
-  vec3 sigBody=vec3(0.22,0.08,0.50);
-  vec3 sigIris=mix(sigCore,sigBody,coreK)+vec3(0.12,0.0,0.35)*mc.y+vec3(0.04,0.0,0.10)*cs
-              +vec3(0.30,0.06,-0.22)*mc.z;
+  vec3 sigBody=vec3(0.10,0.115,0.42);   /* [試改] 偏蜜色，去薄荷綠 */
+  vec3 sigIris=mix(sigCore,sigBody,coreK)+vec3(0.09,0.05,0.38)*mc.y+vec3(0.04,0.0,0.10)*cs
+              +vec3(0.16,0.08,-0.10)*mc.z;
   float dens=mix(0.5,1.0,coreK)+(1.0-coreK)*0.10*fbm(q*7.0+vec2(1.7,6.3));
-  float crust=smoothstep(-0.06,-0.005,sd);       /* 皮：薄（錨點 ~3% 半徑）、深褐紅 */
+  float rv=vnoise(q*3.3+vec2(6.0,2.0)); float crust=smoothstep(-0.02-0.07*rv,-0.002,sd)*(0.55+0.6*rv);       /* 皮：薄（錨點 ~3% 半徑）、深褐紅 */
   float skin=smoothstep(-0.025,-0.004,sd);
   sigIris=mix(sigIris,vec3(0.90,2.20,3.20),crust*0.85);
   dens+=skin*1.4;
   T=exp(-sigIris*dens*pathLen);
   T*=mc.x*(1.0-0.07*cs)*(1.0-0.06*crackS)*(1.0-0.05*band*coreK);
+  /* [試改] 清帶／乳帶：不等寬、對比拉開（原本只有 5–7%，讀成一片實色）*/
+  float bA=vnoise(vec2(sB*19.0,2.7)),bB=vnoise(vec2(sB*52.0+3.0,5.1)),bC=vnoise(vec2(sB*150.0,8.3));
+  float milk=smoothstep(0.38,0.72,bA)*0.55+smoothstep(0.45,0.80,bB)*0.30+bC*0.22;
+  milk*=0.75+0.5*vnoise(q*5.0+vec2(4.0,1.0));
+  T*=mix(vec3(1.35),vec3(0.27,0.27,0.28),clamp(milk*1.05,0.0,1.0)*(0.30+0.70*coreK));
+  float fleck=smoothstep(0.86,0.97,vnoise(q*vec2(61.0,57.0)))*0.22;   /* 細小雜質 */
+  T*=1.0-fleck;
   T*=1.0-0.95*pit;                              /* 包裹體＝近黑中性 */
   /* ---- 彩虹層（v4 批改 1/2/5/6）----
      一片暈＝（板段 k, 環 j, 子片）；暈內 d 只隨 uDGrad 沿半徑緩變（跨整條環約換 1 個色名），
@@ -591,27 +603,30 @@ vec3 sliceLinear(vec2 p,vec3 vL,float pathLen,out float inside){
   float act=0.05+0.95*smoothstep(0.05,0.20,hP); /* 約九成暈含細帶；其餘近乎不出彩（批改 5：高增益也不成畫框）*/
   float aw=1.0-smoothstep(0.55*an_,1.0*an_,abs(bnS));
   aw*=1.0-0.45*wbS*(1.0-smoothstep(0.0,0.30*an_,abs(bnS-sPosS)));
+  float angQ=atan(q.x,q.y);
+  float cloud=vnoise(vec2(cos(angQ),sin(angQ))*1.9+vec2(zm*2.2+6.0,3.0+rj*4.0));
+  aw=smoothstep(0.20,0.52,cloud); act=1.0;     /* [試改] 沿紋帶走的長弧，邊緣自己淡掉 */
   float stri=0.5+0.5*sin(TAU*(zb*26.0+0.7*sin(zb*11.0+kS)));
   /* 繞射法向：板段主法向（不吃子裂紋 ±rho，子片間色相連續）＋殼層穿厚度的傾斜（科研 §1：每板段不同）→
      sv 多一個常數偏移 ±0.06–0.20＝各板段在不同傾角輪流點亮，側向板段也輪得到（科研 §3.2：每一格畫面永遠有某幾塊在亮）。
      每片暈間距 ×0.64–1.57（對數均勻）＝任何常用傾角都有一部分塊落在可見光 */
   float Lq=length(q);
-  vec2 gI=normalize(mix(irisNrm(kS),q/max(Lq,1e-4),0.5*smoothstep(0.62,1.0,zb))+vec2(1e-5));
-  float hs=hash(vec2(kS,rj+7.7));
-  float sv=dot(gI,vL.xy)+(0.06+0.14*fract(hs*7.13))*(hs>0.5?1.0:-1.0);
-  float dEff=uD0*exp(0.9*(hash(vec2(hP,4.1))-0.5))*(1.0+uDGrad*(zm-0.5)+0.008*(stri-0.5));
+  vec2 gI=normalize(mix(irisNrm(kS),(q+wq)/max(length(q+wq),1e-4),0.92)+vec2(1e-5));
+  float hs=0.2+0.25*rj;
+  float sv=dot(gI,vL.xy)+mix(-0.10,0.13,vnoise(vec2(cos(angQ),sin(angQ))*1.2+vec2(2.0+rj*5.0,7.0)));
+  float dEff=uD0*(rj>0.5?0.92:1.12)*(1.0+uDGrad*2.2*(zm-0.5)+0.16*(bA-0.5)+0.05*(bB-0.5));
   float lam=dEff*abs(sv);
   vec3 spec=spectralN(lam)+mix(0.55,0.35,tk)*spectralN(lam*0.5); /* 二級：λ 落紅外的塊以 ~1/3 強度出彩＝暗塊夾亮塊（科研 §2 相干厚度遠小於物理厚度＝二級殘留）*/
   spec=mix(spec,vec3(dot(spec,vec3(0.299,0.587,0.114))),mix(0.30,0.0,tk));
   spec=pow(spec,vec3(1.4));                     /* 收窄峰尾：tonemap＋gamma 會把 5% 的次通道抬成粉彩 */
-  float gate=renv*act*aw*(1.0-crust)*coreK*(0.80+0.20*stri)*(0.92+0.08*band);
+  float gate=renv*act*aw*(1.0-crust)*coreK*(1.0-0.45*smoothstep(0.35,0.75,bB))*(0.70+0.45*bC);  /* 只在細密清帶出彩 */
   /* 能量守恆（批改 6：彩色處不得比本體暗）：直透光被彎走多少、彩色就補多少，亮度跟本體走 */
   float vis=clamp(max(spec.r,max(spec.g,spec.b)),0.0,1.0);
   float lumS=dot(spec,vec3(0.299,0.587,0.114));
   float Tl=dot(T,vec3(0.299,0.587,0.114));
   float e=gate*mix(0.5,1.0,tk);                 /* 繞射效率：厚→高 */
   T*=1.0-0.95*min(e*uIrisGain/1.3,1.0)*vis;
-  irisAdd=spec/max(lumS,0.22)*e*Tl*uIrisGain*2.2*uBacklight;
+  irisAdd=spec/max(lumS,0.22)*e*mix(Tl,0.75,0.45)*uIrisGain*2.3*uBacklight;
   /* 核暖光：tonemap 前加暖色（批改 6），核＝全片最亮 */
   irisAdd+=pow(1.0-coreK,1.5)*0.6*(1.0-pit)*vec3(1.0,0.85,0.45)*uBacklight; /* 中心最亮、往外淡（錨點 f01 核＝熱區）*/
 #endif
@@ -658,6 +673,12 @@ vec3 sliceLinear(vec2 p,vec3 vL,float pathLen,out float inside){
 
   vec3 col=T*uBacklight*profile*vec3(0.94,0.97,1.0);
   col+=irisAdd;
+#ifdef SLICE_IRIS
+  /* [試改] 背後的光桌是中間熱、外圈暗。原本整片乘同一個亮度＝看起來像自己有顏色的塑膠片 */
+  vec2 lp=p-(vL.xy/max(vL.z,0.35))*0.30;
+  float lamp=0.13+2.5*exp(-dot(lp,lp)*2.0);
+  col*=lamp*(1.0-0.10*smoothstep(0.4,0.6,vnoise(p*60.0)));
+#endif
   col+=T*0.04;
 #ifndef DOME
 #ifndef SLICE_IRIS
@@ -1108,6 +1129,9 @@ void main(){
   /* 無背光也看得到的微弱表面 sheen（平面版限定，蛋面有自己的 Fresnel）*/
   float fres=pow(1.0-abs(vL.z),3.0);
   col+=(0.014+0.09*fres)*vec3(0.55,0.65,0.80);
+#ifdef SLICE_IRIS
+  col=pow(max(col,0.0),vec3(1.28))*1.12;      /* [試改] 拉開明暗，避免全擠在中灰 */
+#endif
   col=col/(1.0+col);
   col=pow(col,vec3(0.4545));
   gl_FragColor=vec4(col,1.0);

@@ -988,17 +988,34 @@ void main(){
     float silkJ=vnoise(vec2(thJ*26.0,rJ*2.2+secJ*5.0));
     float veil=smoothstep(0.52,0.60,wisp)*(1.0-smoothstep(0.60,0.70,wisp));   /* 癒合裂面：細亮絲 */
     float dens=(0.34+1.05*wisp)*(0.62+0.62*fine)*(0.78+0.40*silkJ)*(0.74+0.42*hash(vec2(secJ,4.7)));
+    #ifdef LIGHTBOX
+    float glowB=mix(2.5,1.9,smoothstep(0.0,uDomeH,vPos.z)), edge=mix(0.42,1.0,smoothstep(0.05,0.50,ndi));
+    float keyG=clamp(uFrontLight*1.67,0.0,2.0);
+#else
     float glowB=mix(1.35,0.42,smoothstep(0.0,uDomeH,vPos.z));
     float edge=mix(0.30,1.0,smoothstep(0.05,0.62,ndi));
+    const float keyG=1.0;
+#endif
     float b=pow(g,1.7)*dens*glowB*edge*1.5+veil*g*0.14*glowB;
+#ifdef LIGHTBOX
+    b=0.74*pow(b*0.80,1.55);
+    col=b*mix(vec3(0.0,0.36,0.115),vec3(0.016,0.86,0.185),clamp(b*1.3,0.0,1.0));
+#else
     col=b*mix(vec3(0.004,0.42,0.17),vec3(0.05,0.90,0.22),clamp(b*1.6,0.0,1.0));
+#endif
     float ndh0=max(dot(nl0,H),0.0); float sp=smoothstep(0.9945,0.9985,ndh0);
-    col+=sp*vec3(0.90,0.96,1.0)*0.85*grooveAO;                                 /* 小燈一顆，邊緣利 */
+    #ifdef LIGHTBOX
+    sp=smoothstep(0.9972,0.9996,ndh0)*0.95+pow(ndh0,420.0)*0.10;
+    col+=sp*vec3(0.90,0.96,1.0)*keyG;                                     /* 拋光面連續：亮點跨過臂與核不變灰 */
+#else
+    col+=sp*vec3(0.90,0.96,1.0)*0.85*grooveAO;
+#endif
+                                 /* 小燈一顆，邊緣利 */
     vec3 rw=reflect(normalize(vPos-camL),nl0);
     vec3 kb=normalize(uInvRot*vec3(0.62,0.10,0.78));
     vec3 kx=normalize(cross(kb,vec3(0.0,0.0,1.0))), ky=cross(kx,kb);
     float bx=smoothstep(0.30,0.26,abs(dot(rw,kx)))*smoothstep(0.10,0.07,abs(dot(rw,ky)))*step(0.0,dot(rw,kb));
-    col+=bx*vec3(0.75,0.86,1.0)*0.10*grooveAO;                                 /* 長條柔光箱倒影 */
+    col+=bx*vec3(0.75,0.86,1.0)*0.10*grooveAO*keyG;                                 /* 長條柔光箱倒影 */
     col+=pow(1.0-ndi,5.0)*vec3(0.02,0.09,0.05);
     /* [炭筆毛邊] 碳質從外緣往內啃：沿放射向拉長的參差齒＋顆粒邊，臂的末端啃得更深 */
     vec2 cR=vec2(cos(thG),sin(thG)); float hz=clamp(vPos.z/uDomeH,0.0,1.0);
@@ -1048,6 +1065,46 @@ void main(){
   }
 #endif
   if(inside<0.5)discard;
+#ifdef SLICE_TRAPICHE
+  { /* 平面切片：黑殼綠花瓣。碳質圍岩由外往內啃成參差齒，臂邊掉粉，花瓣裡有放射細絲與羽絮 */
+    float sdF=shapeSD(p), rF=length(p), tF=atan(p.y,p.x); vec2 cF=vec2(cos(tF),sin(tF));
+    float gnF=vnoise(p*58.0)*0.6+vnoise(p*131.0)*0.4;
+    if(sdF>-0.016*vnoise(cF*21.0)-0.010*vnoise(cF*70.0))discard;
+    float secF=floor(mod(tF,TAU)/(PI/3.0)+0.5); secF=mod(secF,6.0);
+    float aF=mod(tF,PI/3.0)-PI/6.0, sF=aF*max(rF,0.001);
+    /* 臂：寬窄不一、邊緣毛 */
+    float wF=uArmWidth*(0.30+0.75*rF)*(0.65+0.85*vnoise(vec2(rF*7.0,floor(tF/(PI/3.0))*5.1+3.0)));
+    float armF=1.0-smoothstep(wF*0.75,wF*1.25+0.012,abs(sF)+(gnF-0.5)*0.030);
+    vec2 h2=vec2(0.5,0.8660),h3=vec2(-0.5,0.8660);
+    float dHF=max(abs(p.x),max(abs(dot(p,h2)),abs(dot(p,h3))))+(gnF-0.5)*0.012;
+    float coreIn=1.0-smoothstep(0.066,0.076,dHF), coreRim=1.0-smoothstep(0.006,0.017,abs(dHF-0.078));
+    float wispF=fbm(p*3.2+vec2(3.0,secF*2.7)), fineF=fbm(p*9.0+wispF*2.5);
+    float silkF=vnoise(vec2(tF*30.0,rF*2.0+secF*5.0))*0.6+vnoise(vec2(tF*83.0,rF*3.5))*0.4;
+    float veilF=smoothstep(0.50,0.58,wispF)*(1.0-smoothstep(0.58,0.68,wispF));
+    float densF=(0.55+0.85*wispF)*(0.72+0.48*fineF)*(0.66+0.62*silkF)*(0.78+0.38*hash(vec2(secF,4.7)));
+    float bF=densF*(0.78+0.34*smoothstep(0.1,0.7,rF))*1.05+veilF*0.16;
+    bF*=exp(-0.34*(uThickness/cosT-1.0));                                     /* 越厚越深 */
+    bF*=exp(-armF*uArmDensity*1.15-coreIn*uCoreDensity*0.75-coreRim*2.2)*uBacklight;
+    bF=0.74*pow(bF*1.08,1.85);
+    col=bF*mix(vec3(0.0,0.36,0.115),vec3(0.016,0.88,0.185),clamp(bF*1.3,0.0,1.0));
+    /* 炭：殼的厚薄吃「富集」滑桿 */
+    float thF=vnoise(cF*5.0+3.0)*0.40+vnoise(cF*17.0)*0.35+vnoise(cF*46.0)*0.25;
+    float armEF=exp(-pow(aF/0.12,2.0));
+    float reachF=(0.045+0.26*pow(thF,1.7)+0.13*armEF*(0.4+vnoise(cF*30.0+8.0)))*(0.45+0.70*uEnrich);
+    float biteF=1.0-smoothstep(-0.018,0.030,-sdF-reachF+(gnF-0.5)*0.085);
+    float nearF=exp(-pow((abs(sF)-wF)/(wF*0.8+0.014),2.0))*smoothstep(0.10,0.25,rF);
+    float crumbF=nearF*smoothstep(0.50,0.60,gnF+0.10*nearF)*clamp(uEnrich*1.1,0.0,1.0);
+    float dustF=smoothstep(0.82,0.90,gnF)*smoothstep(0.42,0.10,-sdF)*0.8;
+    float coalF=clamp(max(max(biteF,crumbF),dustF),0.0,1.0);
+    vec3 nF=normalize(vec3((gnF-0.5)*1.4,(vnoise(p*83.0)-0.5)*1.4,1.0));
+    float cdF=max(dot(nF,normalize(uInvRot*vec3(-0.45,0.55,0.70))),0.0);
+    col=mix(col,vec3(0.0016,0.0022,0.0020)+vec3(0.013,0.015,0.0145)*cdF*cdF*gnF*(0.4+0.6*biteF),coalF*0.997);
+    /* 拋光面：一塊柔光箱倒影，傾斜時滑過去；炭殼是粗面不反光 */
+    vec3 rF3=reflect(normalize(vWorldPos-cameraPosition),normalize(vec3(uInvRot[0][2],uInvRot[1][2],uInvRot[2][2])));
+    float bxF=smoothstep(0.17,0.02,abs(rF3.x+0.30*rF3.y-0.02))*smoothstep(-0.10,0.45,rF3.y);
+    col+=bxF*vec3(0.75,0.88,1.0)*0.055*(1.0-coalF)*(0.85+0.3*fineF);
+  }
+#endif
   /* 無背光也看得到的微弱表面 sheen（平面版限定，蛋面有自己的 Fresnel）*/
   float fres=pow(1.0-abs(vL.z),3.0);
   col+=(0.014+0.09*fres)*vec3(0.55,0.65,0.80);
@@ -1165,6 +1222,7 @@ const domeMats={};
 SLICES.forEach(s=>{
   if(!s.dome)return;
   const defs={DOME:1};defs[s.define]=1;
+  if(s.id==='trapiche'){defs.PROJ_STONE=1;defs.LIGHTBOX=1;}   /* 光桌蛋面：同一套石頭，改成整顆背光的亮度 */
   domeMats[s.id]=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,
     uniforms:Object.assign({},sliceMats[s.id].uniforms,{
       uIor:{value:1.57},uDisp:{value:1},uDispStr:{value:0.035},uDomeH:{value:0.72},

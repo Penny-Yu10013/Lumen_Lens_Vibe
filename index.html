@@ -329,6 +329,11 @@ uniform float uArmWidth,uArmDensity,uEnrich,uCoreDensity;
 uniform float uBandFreq,uSharp,uTintShift,uRound,uRayLine;
 uniform float uBandDensity,uD0,uDGrad,uIrisGain;
 uniform float uIor,uDisp,uDispStr,uDomeH,uFrontLight;
+#ifdef STAR_PRO
+float tanhS(float x){float e=exp(2.0*x);return (e-1.0)/(e+1.0);}
+/* 連體星：每顆石頭各一個蛋面 mesh，互相穿插；uLobe＝(中心xy, 縮放, 編號)，uOth＝另外兩顆的(中心xy, 縮放)，縮放 0＝沒有 */
+uniform vec4 uLobe; uniform vec3 uOth[2];
+#endif
 uniform float uCatEye,uCrackAmt,uCrackSpread,uCoreSize;
 uniform float uMilk,uZoneAmt,uStarInt,uStarTint,uStarSharp;
 uniform float uAlexEye,uAlexSharp,uWarm,uRimGlow;
@@ -790,6 +795,9 @@ vec3 wallOD(vec3 P,vec3 rd,float tSeg,float pl){
 void main(){
 #ifdef DOME
   vec3 camL=uInvRot*cameraPosition;
+#ifdef STAR_PRO
+  camL=(camL-vec3(uLobe.xy,0.0))/uLobe.z;      /* 換到這顆石頭自己的座標 */
+#endif
   vec3 I=normalize(vPos-camL);
   /* nl0=乾淨橢球法線（餵折射/Fresnel/形體陰影）；nl=V溝擾動後（只餵反光層）。
      溝若扭曲折射，牆體取樣會沿臂抹成花瓣狀暗斑（v3.3 用戶回報「海星失敗像花瓣」）*/
@@ -998,6 +1006,91 @@ void main(){
   /* 範圍擴散滑桿：遮罩閾值下移＝裂域覆蓋變廣（1=原值 0.45–0.72）*/
   float crackM=smoothstep(0.72-0.27*uCrackSpread,0.90-0.18*uCrackSpread,fbm(vPos.xy*3.4+vec2(2.2,5.5)));
   col+=pow(max(dot(jn,H),0.0),48.0)*crackM*uFrontLight*0.9*uCrackAmt*vec3(0.75,1.0,0.90)*grooveAO;
+#endif
+#if defined(STAR_PRO)&&defined(SLICE_STAR)
+  { /* [星光 v6] 深寶藍剛玉＋細毛星線＋雙晶連體星。
+       雙晶＝同一顆石頭裡晶軸方向不同的兩（三）塊：各自的針面傾向不同 → 各長一顆星，
+       星臂在雙晶界面斷開、不相連（GIA 2025 phenomenal gemstones 圖 D-2）*/
+    vec3 rI=refract(I,nl0,1.0/1.77);
+    vec2 hq=vPos.xy+rI.xy*(vPos.z*0.75/max(-rI.z,0.25));
+    float dom=uLobe.w; vec2 off=dom<0.5?vec2(0.0):dom<1.5?vec2(0.10,0.07):vec2(-0.09,0.05); float rot=dom*0.37;
+    if(uOth[0].z<=0.0)off=vec2(0.0);
+    /* 接縫：離另一顆表面多近（0＝正好在縫上）。法線在縫邊往對方倒＝表面是連過去的，星線自然會彎 */
+    float seamE=9.0; vec3 nB=nl0;
+    for(int k=0;k<2;k++){ if(uOth[k].z>0.0){
+      vec3 Pg=vec3(vPos.xy*uLobe.z+uLobe.xy-uOth[k].xy,vPos.z*uLobe.z)/uOth[k].z;
+      float e=length(vec3(Pg.xy/1.06,Pg.z/uDomeH))-1.0;
+      if(e<seamE){seamE=e; vec3 nO=normalize(vec3(Pg.xy/(1.06*1.06),Pg.z/(uDomeH*uDomeH)+1e-3));
+        nB=normalize(mix(nl0,nO,0.12*exp(-max(e,0.0)*20.0)));}
+    }}
+    float seam=1.0-exp(-max(seamE,0.0)*16.0);
+    /* 體色：四段色系（藍→紫→紅→黑），暗部 cD、透亮處 cL */
+    float tt=clamp(uStarTint,0.0,1.0);
+    vec3 cD=tt<0.34?mix(vec3(0.0010,0.0028,0.105),vec3(0.030,0.004,0.110),tt/0.34):(tt<0.67?mix(vec3(0.030,0.004,0.110),vec3(0.130,0.002,0.020),(tt-0.34)/0.33):mix(vec3(0.130,0.002,0.020),vec3(0.005,0.005,0.006),(tt-0.67)/0.33));
+    vec3 cL=tt<0.34?mix(vec3(0.006,0.052,0.90),vec3(0.26,0.050,0.70),tt/0.34):(tt<0.67?mix(vec3(0.26,0.050,0.70),vec3(0.88,0.020,0.130),(tt-0.34)/0.33):mix(vec3(0.88,0.020,0.130),vec3(0.055,0.050,0.045),(tt-0.67)/0.33));
+    float cr=cos(rot),sr=sin(rot); vec2 hr=mat2(cr,-sr,sr,cr)*hq;
+    vec2 e2s=vec2(0.5,0.8660),e3s=vec2(-0.5,0.8660);
+    float hx=max(abs(hr.x),max(abs(dot(hr,e2s)),abs(dot(hr,e3s))))+0.02*(vnoise(hr*4.0)-0.5);
+    float zoneS=(0.5+0.5*sin(hx*34.0))*0.5+(0.5+0.5*sin(hx*97.0+1.0))*0.3+vnoise(vec2(hx*60.0,dom))*0.2;
+    float hatch=0.0;                                                             /* 三向金紅石絲 */
+    for(int k=0;k<3;k++){float a=float(k)*1.0471976;vec2 f=vec2(cos(a),sin(a)),g=vec2(-f.y,f.x);
+      hatch+=pow(vnoise(vec2(dot(hr,f)*95.0,dot(hr,g)*5.0+float(k)*9.0)),3.0);}
+    float cloud=fbm(hq*2.6+dom*4.0);
+    float lit=0.30+0.70*max(dot(nl0,keyL),0.0);
+    float body=(0.22+0.85*cloud)*lit*(1.0+uZoneAmt*0.75*(zoneS-0.5))*(1.0-0.07*dom);
+    float shade=mix(0.05,1.0,smoothstep(0.02,0.72,ndi));
+#ifdef LIGHTBOX
+    body=body*0.75+0.42*uBacklight*(0.55+0.65*cloud)*(1.0+uZoneAmt*0.8*(zoneS-0.5)); shade=mix(0.14,1.0,smoothstep(0.02,0.62,ndi));
+#else
+    body*=0.55+0.45*uBacklight;
+#endif
+    float key=0.10+1.15*uFrontLight;
+    float inner=exp(-dot(hq-0.30*keyL.xy,hq-0.30*keyL.xy)*1.5);                  /* 光進石頭後聚在內部的一團 */
+    body*=0.30+1.05*inner;
+    col=mix(cD,cL,clamp(pow(body*1.15,1.35),0.0,1.0))*shade*(0.16+1.05*body);
+    col+=hatch*lit*shade*uMilk*key*mix(vec3(0.006,0.012,0.034),cL*0.07,0.5)*(0.25+inner);     /* 絲光霧 */
+    col+=smoothstep(0.55,0.90,max(dot(nl0,H),0.0))*uMilk*key*0.022*(cL+vec3(0.02));
+    /* 乳霧拉過 1＝往灰藍奶石走（用戶實物照那種粉藍）*/
+    float mk=smoothstep(1.0,2.0,uMilk);
+    vec3 milkC=mix(vec3(0.105,0.195,0.66),cL*0.55+vec3(0.10),smoothstep(0.05,0.34,tt)); milkC=mix(milkC,vec3(0.12),smoothstep(0.75,1.0,tt));
+{ float glo=exp(-dot(nl0-H,nl0-H)*2.6);                                      /* 奶石的光是從裡面暈開的 */
+      vec3 mc=milkC*(0.05+0.58*lit*lit+0.62*inner)*(0.45+1.05*cloud)*mix(0.22,1.0,shade)*(1.0+0.6*uZoneAmt*(zoneS-0.5));
+      mc+=glo*mix(vec3(0.10,0.15,0.30),milkC*0.4,smoothstep(0.05,0.34,tt))*0.75+hatch*lit*0.035*vec3(0.7,0.85,1.2);
+      mc+=pow(1.0-ndi,3.0)*milkC*0.35;
+      col=mix(col,mc,mk*0.88); }
+    col*=mix(0.30,1.0,seam);                                                     /* 縫裡暗 */
+    /* 星 */
+    vec3 rayC=mix(vec3(0.80,0.88,1.0),vec3(1.0,0.84,0.55),smoothstep(0.70,1.0,uStarTint));
+    vec3 Hd=normalize(H+vec3(off,0.0));
+    { float lh=max(length(Hd.xy),1e-4); Hd.xy*=0.60*tanhS(lh/0.60)/lh; }                /* 星心留在蛋面上半，不滑到腰線糊成一片 */
+    /* 星心不准埋進接縫（埋進去只剩沒頭的手臂，實物照每顆都看得到自己的星心）：往另一顆方向的分量軟性封頂 */
+    for(int k=0;k<2;k++){ if(uOth[k].z>0.0){ vec2 dk=normalize(uOth[k].xy-uLobe.xy); float a=dot(Hd.xy,dk),lim=0.06;
+      Hd.xy-=dk*0.06*log(1.0+exp((a-lim)/0.06)); } }
+    Hd.z=sqrt(max(1.0-dot(Hd.xy,Hd.xy),0.04)); Hd=normalize(Hd); vec3 uS=nB-Hd*dot(nB,Hd); vec2 uR=mat2(cr,-sr,sr,cr)*uS.xy;
+    float rU=length(uS), arms=0.0, Ks=uStarSharp*uStarSharp;
+    for(int k=0;k<3;k++){float a=float(k)*1.0471976;vec2 f=vec2(cos(a),sin(a)),g=vec2(-f.y,f.x);
+      float v=dot(uR,g), d=dot(uR,f)+0.010*(vnoise(vec2(v*7.0+float(k)*5.0,dom*3.0))-0.5)*smoothstep(0.05,0.35,abs(v));   /* 實物的星線不是尺畫的 */
+      float hair=vnoise(vec2(v*70.0,float(k)*7.0+dom*3.0+floor(d*40.0)*0.7)), hair2=vnoise(vec2(v*170.0,float(k)*3.0+1.7));
+      float line=exp(-d*d*9000.0*Ks)*(0.75+0.60*hair2);                          /* 亮芯 */
+      float fur=exp(-d*d*mix(200.0,1600.0,hair)*Ks)*0.085*(0.3+hair2);            /* 橫向細毛：絲的端點各自發亮 */
+      float len=exp(-abs(v)*2.7)*exp(-v*v*1.3);
+      arms=max(arms,(line+fur)*len);}
+    float gate=smoothstep(0.0,0.35,dot(nB,Hd))*smoothstep(0.0,0.05,ndi);
+    float coreS=exp(-rU*rU*1100.0)*4.0+exp(-rU*rU*90.0)*0.22+exp(-rU*rU*14.0)*0.035;
+    col+=(arms*5.2*(1.0-smoothstep(0.62,0.95,rU))*smoothstep(0.0,0.16,seamE)+coreS)*gate*uStarInt*key*rayC;
+{ float sg=vnoise(vPos.xy*26.0+dom*5.0)*0.6+vnoise(vPos.xy*61.0)*0.4;            /* 縫邊碎亮點：癒合面沒磨乾淨的小反光 */
+      col+=exp(-pow((seamE-0.022)/0.020,2.0))*smoothstep(0.58,0.86,sg)*smoothstep(0.42,0.62,vnoise(vPos.xy*7.0+dom))*lit*key*0.30*vec3(0.85,0.92,1.0); }
+    /* 拋光面：一小顆燈＋腰緣薄反光 */
+    { vec3 rw=reflect(normalize(vPos-camL),nl0), kb=normalize(uInvRot*vec3(0.55,-0.25,0.80));  /* 窄長柔光箱：淡淡一道，讓人看出表面是拋光的 */
+      vec3 kx=normalize(cross(kb,vec3(0.0,0.0,1.0))), ky=cross(kx,kb);
+      col+=smoothstep(0.34,0.24,abs(dot(rw,kx)))*smoothstep(0.075,0.035,abs(dot(rw,ky)))*step(0.0,dot(rw,kb))*key*0.030*vec3(0.70,0.82,1.0); }
+    { vec3 g1=normalize(H+uInvRot*vec3(0.20,0.10,0.0)), g2=normalize(H+uInvRot*vec3(-0.10,0.24,0.0));                   /* 兩顆小燈的反光，跟星心錯開 */
+      col+=(smoothstep(0.99930,0.99985,dot(nB,g1))*2.6+smoothstep(0.99968,0.99992,dot(nB,g2))*1.6)*key*vec3(0.92,0.96,1.0); }
+    col+=pow(1.0-ndi,4.0)*uRimGlow*(0.030+0.035*uBacklight)*(cL+vec3(0.03,0.05,0.05));
+    /* 體表小坑與包裹體 */
+    float pit=smoothstep(0.88,0.94,vnoise(vPos.xy*21.0+4.0))*smoothstep(0.55,0.80,vnoise(vPos.xy*83.0));
+    col+=pit*lit*0.05*vec3(0.6,0.75,1.0);
+  }
 #endif
 #if defined(PROJ_STONE)&&defined(SLICE_TRAPICHE)
   { /* 暗室祖母綠：只留明暗結構重新上色。祕密花園＝羽絮＋裂紋；底部透光亮、頂與邊沉下去 */
@@ -1246,11 +1339,12 @@ const domeMats={};
 SLICES.forEach(s=>{
   if(!s.dome)return;
   const defs={DOME:1};defs[s.define]=1;
-  if(s.id==='trapiche'){defs.PROJ_STONE=1;defs.LIGHTBOX=1;}   /* 光桌蛋面：同一套石頭，改成整顆背光的亮度 */
+  if(s.id==='trapiche'){defs.PROJ_STONE=1;defs.LIGHTBOX=1;}
+  if(s.id==='star'){defs.STAR_PRO=1;defs.LIGHTBOX=1;}   /* 光桌蛋面：同一套石頭，改成整顆背光的亮度 */
   domeMats[s.id]=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,
     uniforms:Object.assign({},sliceMats[s.id].uniforms,{
       uIor:{value:1.57},uDisp:{value:1},uDispStr:{value:0.035},uDomeH:{value:0.72},
-      uCatEye:{value:0.8},uCrackAmt:{value:1},uCrackSpread:{value:1},uCoreSize:{value:0.11},
+      uCatEye:{value:0.8},uCrackAmt:{value:1},uCrackSpread:{value:1},uCoreSize:{value:0.11},uLobe:{value:new THREE.Vector4(0,0,1,0)},uOth:{value:[new THREE.Vector3(),new THREE.Vector3()]},
       uGlowColor3:{value:new THREE.Color(s.glow[0],s.glow[1],s.glow[2])}}),
     defines:defs});
 });
@@ -1303,9 +1397,38 @@ vec3 starLight(vec2 w,float s){
   vec3 col=I*vec3(0.004,0.80,0.20)+pow(I,3.0)*vec3(0.10,0.40,0.16)+halo*vec3(0.0,0.60,0.15);
   return col*uAmt/(0.55+0.45*s*0.6);
 }`;
-const projU={uSpin:{value:0},uAmt:{value:1},uTime:{value:0},uTiltV:{value:new THREE.Vector2()},uS:{value:2}};
+const STAR2_GLSL=`
+uniform float uSpin,uAmt,uTime; uniform vec2 uTiltV; uniform vec3 uCol;
+float hash(vec2 q){return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453);}
+float vnoise(vec2 q){vec2 i=floor(q),f=fract(q);f=f*f*(3.0-2.0*f);
+  return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}
+/* 透射星：每組針把光散成一條「垂直於針、通過光軸」的亮線，三條交於一點＝六芒星（達碧茲是六條不過圓心，圍成大衛之星）*/
+vec3 starLight(vec2 w,float s){
+  vec2 q=w-uTiltV*s*0.30; float cs=cos(uSpin),sn=sin(uSpin); q=mat2(cs,-sn,sn,cs)*q;   /* 0.30＝偏折量；光芯、光柱、落點三處要同一個數 */
+  float r=length(q),wd=0.030+0.008*s,L=0.24+0.36*s,I=0.0;
+  for(int k=0;k<3;k++){float a=float(k)*1.0471976;vec2 f=vec2(cos(a),sin(a)),g=vec2(-f.y,f.x);
+    float u=dot(q,f)/(wd*(1.0+0.55*abs(dot(q,g))/L)),v=dot(q,g)/L;
+    I+=exp(-u*u)*(0.12+0.88*exp(-abs(v)*1.9))*exp(-v*v*0.55)*(0.70+0.55*vnoise(vec2(u*2.2+float(k)*7.0,v*3.0)))*1.3;}
+  float c0=exp(-r*r/(wd*wd*5.0)); float halo=exp(-r*r/(L*L*0.42))*0.13;
+  float X=I*0.55+c0*0.9;
+  return (X*uCol+pow(X,2.2)*vec3(0.30,0.42,0.60)+halo*uCol)*uAmt/(0.60+0.22*s);
+}`;
+const projU={uSpin:{value:0},uAmt:{value:1},uTime:{value:0},uTiltV:{value:new THREE.Vector2()},uS:{value:2},uCol:{value:new THREE.Color(0.03,0.22,1.0)},uKeyW:{value:new THREE.Vector3(0,0.5,0.8)},
+  uL:{value:[new THREE.Vector3(0,0,1),new THREE.Vector3(),new THREE.Vector3()]}};
 const projScr=[null],projLayers=[];let projRig=null,projMat=null;
-const projDist=[0,1.9,3.6,2.5];
+const projDist=[0,1.9,3.6,2.5,0.78,2.6];
+let starMat=null,starBase=null,starCore=null;const starLayers=[],lobes=[];
+/* 連體排法：[x,y,縮放]。兩顆照實物照＝中心距約 1.4 倍半徑（葫蘆腰）；三顆＝三葉草 */
+const LOBE_SET={1:[[0,0,1]],2:[[-0.52,0.05,0.695],[0.52,-0.05,0.735]],3:[[0.02,0.56,0.62],[-0.53,-0.33,0.66],[0.52,-0.36,0.60]]};
+let _lobeN=0;
+function layoutLobes(n){
+  if(n===_lobeN)return;_lobeN=n;const L=LOBE_SET[n];
+  lobes.forEach((o,i)=>{const on=n>1&&i<n;o.m.visible=o.b.visible=on;if(!on)return;
+    const c=L[i];[o.m,o.b].forEach(k=>{k.position.set(c[0],c[1],0);k.scale.setScalar(c[2]);});
+    o.m.material.uniforms.uLobe.value.set(c[0],c[1],c[2],i);
+    const oth=L.filter((_,j)=>j!==i);[0,1].forEach(k=>{const q=oth[k];o.m.material.uniforms.uOth.value[k].set(q?q[0]:0,q?q[1]:0,q?q[2]:0);});});
+}
+
 {
   projMat=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,
     uniforms:Object.assign({},domeMats.trapiche.uniforms),defines:{DOME:1,SLICE_TRAPICHE:1,PROJ_STONE:1}});
@@ -1381,36 +1504,107 @@ void main(){ vec3 L=starLight(vWorldPos.xy,uS);
       m.position.z=-z;m.renderOrder=3;m.visible=false;scene.add(m);projLayers.push(m);
     }
   }
+  /* ---- 星光藍寶 ---- */
+  starMat=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,
+    uniforms:Object.assign({},domeMats.star.uniforms),defines:{DOME:1,SLICE_STAR:1,STAR_PRO:1}});
+  /* 4：深灰皮面＋一圈燈光＋石頭影子 */
+  const leather=new THREE.Mesh(new THREE.PlaneGeometry(26,26),new THREE.ShaderMaterial({uniforms:projU,vertexShader:VERT,
+    fragmentShader:'precision highp float;varying vec3 vWorldPos;uniform vec3 uKeyW;uniform vec3 uL[3];'+STAR2_GLSL+`
+void main(){vec2 w=vWorldPos.xy;
+  float g=vnoise(w*41.0)*0.45+vnoise(w*79.0+3.0)*0.33+vnoise(w*157.0)*0.22;
+  float gx=vnoise((w+vec2(0.009,0.006))*41.0)*0.45+vnoise((w+vec2(0.009,0.006))*79.0+3.0)*0.33+vnoise((w+vec2(0.009,0.006))*157.0)*0.22;
+  float bump=0.55+1.7*(g-gx)+0.45*g;
+  vec2 k=uKeyW.xy/max(uKeyW.z,0.35); vec2 pc=k*0.55;
+  float pool=exp(-dot(w-pc,w-pc)*0.42);
+  vec2 sc=-k*0.62; float dS=9.0,ca=0.0;
+  for(int i=0;i<3;i++){if(uL[i].z>0.0){float q=length(w-sc-uL[i].xy)/uL[i].z;dS=min(dS,q);vec2 g=(w-sc*1.35-uL[i].xy)/uL[i].z;ca=max(ca,exp(-dot(g,g)*3.2));}}
+  float sh=smoothstep(0.62,1.42,dS);
+  vec3 col=vec3(0.040,0.043,0.052)*max(bump,0.0)*pool*mix(0.07,1.0,sh)*uAmt;
+  col+=ca*uCol*0.030*uAmt*max(bump,0.0);   /* 影子裡透出一點石頭的顏色 */
+  col+=vec3(0.0006,0.0006,0.0009); col=pow(col/(1.0+col),vec3(0.4545)); col+=(hash(gl_FragCoord.xy)-0.5)*0.008;
+  gl_FragColor=vec4(col,1.0);}`}));
+  leather.position.z=-projDist[4];
+  /* 5：透射星落地＋霧中光柱 */
+  const sfloor=new THREE.Mesh(new THREE.PlaneGeometry(26,26),new THREE.ShaderMaterial({uniforms:Object.assign({},projU,{uS:{value:projDist[5]}}),vertexShader:VERT,
+    fragmentShader:'precision highp float;varying vec3 vWorldPos;uniform float uS;'+STAR2_GLSL+`
+void main(){vec2 w=vWorldPos.xy;vec3 col=starLight(w,uS)*1.5*(0.92+0.16*vnoise(w*40.0))+vec3(0.0006,0.0006,0.0009);
+  col=pow(col/(1.0+col),vec3(0.4545));col+=(hash(gl_FragCoord.xy)-0.5)*0.008;gl_FragColor=vec4(col,1.0);}`}));
+  sfloor.position.z=-projDist[5];
+  [leather,sfloor].forEach(m=>{m.renderOrder=0;m.visible=false;scene.add(m);projScr.push(m);});
+  const SN=IS_TOUCH?42:56;
+  for(let i=1;i<SN;i++){const z=projDist[5]*i/SN;
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(3.6,3.6),new THREE.ShaderMaterial({uniforms:Object.assign({},projU,{uS:{value:z}}),
+      vertexShader:VERT,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
+      fragmentShader:'precision highp float;varying vec3 vWorldPos;uniform float uS;'+STAR2_GLSL+`
+void main(){vec3 L=starLight(vWorldPos.xy,uS);float fog=0.55+0.9*vnoise(vWorldPos.xy*1.6+vec2(uS*1.3,uTime*0.05));
+  float e=1.0-smoothstep(1.2,1.75,length(vWorldPos.xy));
+  vec2 cq=vWorldPos.xy-uTiltV*uS*0.30; float cw=0.030+0.008*uS; e*=1.0-0.93*exp(-dot(cq,cq)/(cw*cw*9.0));  /* 光芯太細，疊層會出橫紋→交給下面那片直立光芯 */
+  gl_FragColor=vec4(L*fog*e*smoothstep(0.0,0.35,uS)*0.024*${(56/SN).toFixed(2)},1.0);}`}));
+    m.position.z=-z;m.renderOrder=3;m.visible=false;scene.add(m);starLayers.push(m);}
+  { const D=projDist[5],g=new THREE.PlaneGeometry(1.8,D);g.rotateX(Math.PI/2);
+    const m=new THREE.Mesh(g,new THREE.ShaderMaterial({uniforms:projU,vertexShader:'uniform vec2 uTiltV;varying vec3 vWorldPos;void main(){vec4 w=modelMatrix*vec4(position,1.0);w.xy+=uTiltV*(-w.z)*0.30;vWorldPos=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',transparent:true,depthWrite:false,
+      blending:THREE.AdditiveBlending,side:THREE.DoubleSide,fragmentShader:`precision highp float;varying vec3 vWorldPos;uniform float uAmt,uTime;uniform vec3 uCol;
+void main(){float s=-vWorldPos.z,x=vWorldPos.x/(0.040+0.020*s);
+  float a=exp(-x*x)*0.60+exp(-x*x*0.10)*0.10;a*=smoothstep(0.05,0.55,s)*(0.55+0.18*s);
+  gl_FragColor=vec4((uCol+a*a*vec3(0.22,0.34,0.50))*a*uAmt,1.0);}`}));
+    m.position.z=-D/2;m.renderOrder=3;m.visible=false;scene.add(m);starLayers.push(m);starCore=m;}
+  /* 蛋面底：真石頭腰部下面還有一截圓底，側看才不像半顆球 */
+  const bg=new THREE.SphereGeometry(1.06,64,16,0,Math.PI*2,Math.PI/2,Math.PI/2);bg.rotateX(Math.PI/2);bg.scale(1,1,0.24);
+  starBase=new THREE.Mesh(bg,new THREE.ShaderMaterial({uniforms:{uCol:projU.uCol},side:THREE.DoubleSide,
+    vertexShader:'varying vec3 vN,vW;void main(){vN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.0);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
+    fragmentShader:`precision highp float;varying vec3 vN,vW;uniform vec3 uCol;void main(){vec3 n=normalize(vN),v=normalize(cameraPosition-vW);
+      if(dot(n,v)<0.0)n=-n;float d=max(dot(n,normalize(vec3(-0.4,-0.5,0.6))),0.0);
+      vec3 c=uCol*(0.035+0.13*d+0.10*max(-n.z,0.0))+pow(1.0-max(dot(n,v),0.0),4.0)*0.05;gl_FragColor=vec4(pow(c/(1.0+c),vec3(0.4545)),1.0);}`}));
+  starBase.renderOrder=2;starBase.visible=false;sliceGroup.add(starBase);
+  /* 連體星的石頭：第 1 顆借用 dome，另外兩顆是同幾何的 mesh；材質共用 uniform，只有 uLobe/uOth 各自一份 */
+  for(let i=0;i<3;i++){
+    const u=Object.assign({},domeMats.star.uniforms,{uLobe:{value:new THREE.Vector4(0,0,1,i)},uOth:{value:[new THREE.Vector3(),new THREE.Vector3()]}});
+    const m=new THREE.Mesh(domeGeo,new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,uniforms:u,defines:{DOME:1,SLICE_STAR:1,STAR_PRO:1}}));
+    const b=new THREE.Mesh(starBase.geometry,starBase.material);
+    m.renderOrder=b.renderOrder=2;m.visible=b.visible=false;sliceGroup.add(m);sliceGroup.add(b);lobes.push({m,b});
+  }
 }
 const _pT=new THREE.Vector3();
 let _pOn=-1;
 function projFrame(now){
-  const on=(state.sliceId==='trapiche'&&dome.visible)?state.proj:0;
+  const isStar=state.sliceId==='star',sv=isStar&&dome.visible?state.starView:0;
+  const on=isStar?(sv===0?0:sv<4?4:5):(state.sliceId==='trapiche'&&dome.visible)?state.proj:0;
   if(on!==_pOn){_pOn=PROJ=on;
-    for(let i=1;i<=3;i++)projScr[i].visible=on===i;
+    for(let i=1;i<=5;i++)projScr[i].visible=on===i;
+    starLayers.forEach(m=>{m.visible=on===5;});starBase.visible=on>=4;
     projLayers.forEach(m=>{m.visible=on===3;});
-    projRig.visible=on>0;table.visible=glow.visible=!on;
+    projRig.visible=on>0&&on<4;table.visible=glow.visible=!on;
     renderer.setClearColor(on?0x080809:0x050508);
     if(!on){camera.up.set(0,1,0);camera.clearViewOffset();camera.lookAt(0,0,0);}
   }
-  if(dome.visible)dome.material=on?projMat:domeMats[state.sliceId];
+  if(dome.visible)dome.material=on?(isStar?starMat:projMat):domeMats[state.sliceId];
+  if(isStar)layoutLobes(sv===2?2:sv===3?3:1);
+  /* 連體時主蛋面藏起來（dome.visible 是狀態旗標，用 material.visible 藏）*/
+  { const multi=isStar&&(sv===2||sv===3);if(!isStar)layoutLobes(1);
+    starMat.visible=!multi;if(multi)starBase.visible=false;else if(on>=4)starBase.visible=true; }
   if(!on)return;
   const k=1/state.zoom,asp=camera.aspect;
   if(PROJ===1){camera.up.set(0,0,1);camera.position.set(0,-4.7,3.9);_pT.set(0,0,-0.95);}
   else if(PROJ===2){camera.up.set(0,1,0);camera.position.set(0,5.4,6.6);_pT.set(0,0.35,-1.5);}
-  else{camera.up.set(0,0,1);camera.position.set(0,-6.4,1.75);_pT.set(0,0,-1.05);}
-  const f=Math.max(1,(SHOT?0.72:0.66)/asp)*k;
+  else if(PROJ===4){camera.up.set(0,1,0);camera.position.set(0,-1.55,4.25);_pT.set(0,-0.02,0);}
+  else{camera.up.set(0,0,1);camera.position.set(0,-6.4,PROJ===5?2.3:1.75);_pT.set(0,0,-1.05);}
+  const f=Math.max(asp>=0.8&&(PROJ===5||PROJ===3)?1.22:1,(PROJ===4?(_lobeN>1?1.0:0.84):SHOT?0.72:0.66)/asp)*k;
   camera.position.sub(_pT).multiplyScalar(f).add(_pT);camera.lookAt(_pT);
   /* 手機直向：標本卡蓋住下半，畫面往上推半張卡 */
   const lift=(!SHOT&&asp<0.8)?$('specimen').offsetHeight*0.37:0;
   if(lift)camera.setViewOffset(_vw,_vh,0,lift,_vw,_vh);else camera.clearViewOffset();
   projU.uSpin.value=state.spin;projU.uTime.value=now*0.001;
   projU.uTiltV.value.set(0,-Math.sin(state.tilt));
-  projU.uAmt.value=state.backlight*[0,0.62,1.05,0.85][PROJ];
+  projU.uAmt.value=state.backlight*[0,0.62,1.05,0.85,1.0,0.95][PROJ];
   const m=slice.material.uniforms;
-  m.uBacklight.value=state.backlight*[0,1.0,1.0,0.55][PROJ];
-  m.uFrontLight.value=state.frontLight*[0,0.7,0.8,0.45][PROJ];
-  if(PROJ!==2){m.uKeyDir.value.set(-0.45,-0.35,0.82).normalize();}
+  m.uBacklight.value=state.backlight*[0,1.0,1.0,0.55,1.0,0.75][PROJ];
+  m.uFrontLight.value=state.frontLight*[0,0.7,0.8,0.45,1.15,1.0][PROJ];
+  if(PROJ===4){projU.uKeyW.value.copy(m.uKeyDir.value);
+    const L=LOBE_SET[_lobeN];for(let i=0;i<3;i++){const c=L[i];if(c){_v3a.set(c[0],c[1],0).applyQuaternion(sliceGroup.quaternion);projU.uL.value[i].set(_v3a.x,_v3a.y,c[2]);}else projU.uL.value[i].set(0,0,0);}}
+  if(isStar){const t=m.uStarTint.value,C=[[0.03,0.22,1.0],[0.34,0.07,0.95],[1.0,0.04,0.16],[0.62,0.44,0.20]],x=Math.min(2.999,t<0.34?t/0.34:t<0.67?1+(t-0.34)/0.33:2+(t-0.67)/0.33),a=C[x|0],b=C[(x|0)+1],e=x-(x|0);
+    projU.uCol.value.setRGB(a[0]+(b[0]-a[0])*e,a[1]+(b[1]-a[1])*e,a[2]+(b[2]-a[2])*e);}
+  if(PROJ===5){if(!state.flash)m.uKeyDir.value.set(-0.10,-0.62,0.78).normalize();}
+  else if(PROJ!==2&&PROJ!==4){m.uKeyDir.value.set(-0.45,-0.35,0.82).normalize();}
 }
 
 /* 預編譯（避免切換卡頓）；編完必須還原當前選片的材質（踩過：忘還原=永遠畫最後一份） */
@@ -1419,7 +1613,8 @@ function precompile(){
   slice.material=sliceMats[state.sliceId];
   /* 投影三場景一起預編譯，按鈕切換不卡 */
   dome.visible=true;dome.material=projMat;projRig.visible=true;projLayers.forEach(m=>{m.visible=true;});
-  projScr.forEach(m=>{if(m)m.visible=true;});renderer.compile(scene,camera);
+  projScr.forEach(m=>{if(m)m.visible=true;});starLayers.forEach(m=>{m.visible=true;});starBase.visible=true;lobes.forEach(o=>{o.m.visible=true;});renderer.compile(scene,camera);lobes.forEach(o=>{o.m.visible=false;});
+  dome.material=starMat;renderer.compile(scene,camera);starLayers.forEach(m=>{m.visible=false;});starBase.visible=false;
   projRig.visible=false;projLayers.forEach(m=>{m.visible=false;});projScr.forEach(m=>{if(m)m.visible=false;});
   for(const id in domeMats){dome.visible=true;dome.material=domeMats[id];renderer.compile(scene,camera);}
   applyDome();
@@ -1442,6 +1637,7 @@ const state={
   flash:localStorage.getItem('lumenlens.flash')==='1',
   /* 亞歷變色光源【人類決：兩鍵瞬切不做滑桿】false=日光 true=燭光 */
   warm:false,
+  starView:0,              /* 星光：0光桌 1單星 2雙晶連星 3三連星 4投影 */
   proj:0,                  /* 達碧茲投影：0光桌 1絨布 2布幕 3光柱 */
   /* 蛋面：桌面預設開、觸控預設關（弱 GPU 保護），localStorage/hash 可覆寫 */
   dome:(localStorage.getItem('lumenlens.dome')??(IS_TOUCH?'0':'1'))==='1',
@@ -1459,7 +1655,9 @@ if(HASH.front!==undefined)state.frontLight=Math.max(0,Math.min(1.5,parseFloat(HA
 if(HASH.keyfix!==undefined)state.keyFollow=!(HASH.keyfix==='1'||HASH.keyfix===true);
 if(HASH.flash!==undefined)state.flash=(HASH.flash==='1'||HASH.flash===true);
 if(HASH.warm!==undefined)state.warm=(HASH.warm==='1'||HASH.warm===true);
-if(HASH.proj!==undefined){state.proj=Math.max(0,Math.min(3,Math.floor(+HASH.proj)||0));if(state.proj)state.dome=true;}
+if(HASH.proj!==undefined&&state.sliceId==='star'){state.starView=Math.max(0,Math.min(4,Math.floor(+HASH.proj)||0));if(state.starView)state.dome=true;}
+else if(HASH.proj!==undefined){state.proj=Math.max(0,Math.min(3,Math.floor(+HASH.proj)||0));if(state.proj)state.dome=true;}
+if(HASH.milk!==undefined)sliceMats.star.uniforms.uMilk.value=Math.max(.3,Math.min(2,+HASH.milk||1));
 if(HASH.dome!==undefined)state.dome=(HASH.dome==='1'||HASH.dome===true);
 
 /* ================================================================
@@ -1589,17 +1787,20 @@ function applyDome(){
 }
 /* 達碧茲觀察方式四鍵；選投影時自動開蛋面（投影要靠蛋面聚光）*/
 function buildProjRow(){
-  const box=$('projRow'),ok=state.sliceId==='trapiche';
+  const box=$('projRow'),star=state.sliceId==='star',ok=star||state.sliceId==='trapiche',key=star?'starView':'proj';
   box.style.display=ok?'flex':'none';box.innerHTML='';if(!ok)return;
-  [['光桌','Table'],['絨布','Velvet'],['布幕','Curtain'],['光柱','Beam']].forEach((n,i)=>{
+  (star?[['光桌','Table'],['單星','Single'],['雙星','Twin'],['三星','Triple'],['投影','Beam']]
+    :[['光桌','Table'],['絨布','Velvet'],['布幕','Curtain'],['光柱','Beam']]).forEach((n,i)=>{
     const b=document.createElement('button');
-    b.className='chip'+((state.dome?state.proj:0)===i?' on':'');b.textContent=tx(n[0],n[1]);
-    b.onclick=()=>{state.proj=i;if(i&&!state.dome){state.dome=true;}applyDome();};
+    b.className='chip'+((state.dome?state[key]:0)===i?' on':'');b.textContent=tx(n[0],n[1]);
+    b.onclick=()=>{state[key]=i;if((i||star)&&!state.dome){state.dome=true;}applyDome();};
     box.appendChild(b);});
 }
 $('domeChk').onchange=()=>{state.dome=$('domeChk').checked;
   localStorage.setItem('lumenlens.dome',state.dome?'1':'0');applyDome();};
 function setSlice(id){
+  /* 星光只有蛋面才有星：手機沒存過偏好時自動開蛋面（iPhone 蛋面全開 60fps 有基準）*/
+  if(id==='star'&&localStorage.getItem('lumenlens.dome')===null)state.dome=true;
   state.sliceId=id;slice.material=sliceMats[id];
   applyDome();
   renderSpecimen();buildSliders();
@@ -1742,6 +1943,7 @@ function animate(now){
   const dt=Math.min(0.05,(now-lastT)/1000);lastT=now;
   /* 嵌入式環境（Browser pane / in-app WebView）視口可能延遲就位或不發 resize：每幀比對 */
   if(window.innerWidth!==_vw||window.innerHeight!==_vh)onResize();
+  if(state.sliceId==='star'&&state.starView===4&&dome.visible)state.tiltT=Math.max(-12*D2R,state.tiltT);   /* 投影景：再往後仰只看得到石頭底 */
   /* 慣性 lerp */
   const L=1-Math.pow(1-0.12,dt*60);
   state.spin+=(state.spinT-state.spin)*L;

@@ -29,7 +29,7 @@
 - **狀態**：v4 已推分支，等用戶第四輪批改。不要主動改參數。
 - **雲端 session**：參考圖／科研報告／完稿標準在私人 repo `lumen_lens_refs`（見總表第 7 節）。雲端驗證：cdnjs 被擋→ `npm pack three@0.128.0` 取 three.min.js，Playwright route 攔截 CDN 網址回本地檔；每張截圖前 `goto('about:blank')`（只換 hash 不會重載＝參數不生效，踩過）；server 綁 `127.0.0.1`。
 - **開工順序**：本檔 → `彩虹瑪瑙_科研報告.md` §7/§8（gitignore 本機）→ `完稿標準_光學標本.md`。錨點只看 `參考圖\iris_agate_9.png`＋`9_f01`（正式）、`iris_agate_1.jpg`（日光透明對照）。
-- **驗證方式**：只用 `#debug` 下 `__ll.probe`，不截圖不 headless。Browser pane 視口 0 時 `renderer.setSize(800,800,false)`＋`camera.aspect=1`；改姿態後先 `__ll.frame()` 再算投影點。驗收數值標準見「v3 驗證」表。
+- **驗證方式**：視覺照總表 1.1（雲端截圖自己看、一次交三張給用戶選）；數值檢查用 `#debug` 下 `__ll.probe`。Browser pane 視口 0 時 `renderer.setSize(800,800,false)`＋`camera.aspect=1`；改姿態後先 `__ll.frame()` 再算投影點。驗收數值標準見「v3 驗證」表。
 - **已知取捨（等用戶裁決）**：①同時亮的塊數：準直光物理下一級最多約 4/14 塊（Monte Carlo 掃過參數，已在最佳區），加二級約 5 塊；錨點 f01 看起來更多（點光源＋近距相機＝入射角沿片變化）。要更多只能放寬物理（面光源展寬或更大殼層偏移，後者會吃掉 +13° 死區）。②【人類決】未定案：板段數 NG=7、出彩環 0.32–0.48／0.60–0.85、骨架環位置與深度、活性約九成、核暖度。
 - **v3 改動範圍**：只動 `[SEC:GLSL]` iris 三段（外形區 `irisSector/irisBand/shapeSD/spectralN`、`sliceLinear` iris 段、平面版 main 側壁段＋磨邊亮線對 iris 關閉）與 `[SEC:SLICES]` 預設值。其他標本未動。
 
